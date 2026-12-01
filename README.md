@@ -23,13 +23,13 @@ The icon has 6 statuses:
 | <img src="docs/icons/unknown.svg" width="24" height="24" alt="Unknown"> | **Unknown** | Checking sync status |
 
 
-Not gonna lie, this was pretty much entirely vibe-coded.
+Not gonna lie, this whole project was pretty much entirely vibe-coded.
 
 
 ## To Do
-- [ ] test on mobile standard
-- [ ] test on mobile eink
-- [ ] test Pending (new device? huge test vault?)
+- [x] test on mobile standard
+- [x] test on mobile eink
 - [x] test error statuses
+- [ ] test Pending (new device? huge test vault?)
 
 

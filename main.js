@@ -12,6 +12,10 @@ const STATES = {
     UNKNOWN: "unknown",
 };
 
+// Seq gaps smaller than this are considered "close enough"
+// LiveSync processes in batches, small gaps are normal
+const SEQ_GAP_TOLERANCE = 50;
+
 class LiveSyncIndicatorPlugin extends Plugin {
     state = STATES.UNKNOWN;
     indicatorEl = null;
@@ -29,6 +33,10 @@ class LiveSyncIndicatorPlugin extends Plugin {
     prevDocSent = -1;
     prevDocArrived = -1;
     activitySettleMs = 3000;
+
+    // After a sync completes, give seqs time to settle
+    lastSyncStatusCompleted = 0;
+    completedSettleMs = 5000;
 
     async onload() {
         this.app.workspace.onLayoutReady(() => {
@@ -106,7 +114,6 @@ class LiveSyncIndicatorPlugin extends Plugin {
         this.core = ls.core;
         console.log("LiveSync Indicator: Connected");
 
-        // Watch vault for local changes
         this.registerEvent(
             this.app.vault.on("modify", () => {
                 this.lastModifiedFile = Date.now();
@@ -132,7 +139,6 @@ class LiveSyncIndicatorPlugin extends Plugin {
             })
         );
 
-        // Poll every second
         this.pollInterval = this.registerInterval(
             window.setInterval(() => this.evaluate(), 1000)
         );
@@ -162,7 +168,6 @@ class LiveSyncIndicatorPlugin extends Plugin {
             return { hasErrors: false, type: null };
         }
 
-        // Combine all errors and classify
         const allErrors = new Set();
         for (const s of errorSets) {
             for (const e of s) allErrors.add(e);
@@ -212,7 +217,7 @@ class LiveSyncIndicatorPlugin extends Plugin {
             }
         } catch (e) { /* ignore */ }
 
-        // ── 2. Unresolved errors in LiveSync's error managers? ──
+        // ── 2. Unresolved errors? ──
         const { hasErrors, type: errorType } = this.hasUnresolvedErrors();
         if (hasErrors) {
             if (errorType === "unreachable") {
@@ -223,7 +228,7 @@ class LiveSyncIndicatorPlugin extends Plugin {
             return;
         }
 
-        // ── 3. SyncStatus from replicator ──
+        // ── 3. SyncStatus ──
         const syncStatus = rep.syncStatus;
 
         if (syncStatus === "ERRORED") {
@@ -238,6 +243,14 @@ class LiveSyncIndicatorPlugin extends Plugin {
                 this.setState(STATES.PULL_PENDING);
             }
             return;
+        }
+
+        // Track when we see COMPLETED
+        if (syncStatus === "COMPLETED") {
+            this.lastSyncStatusCompleted = now;
+            this.hasEverSynced = true;
+            this.lastSyncComplete = now;
+            this.pendingLocalChanges = false;
         }
 
         // ── 4. Detect active syncing via counter changes ──
@@ -280,15 +293,13 @@ class LiveSyncIndicatorPlugin extends Plugin {
             return;
         }
 
-        // ── 6. Activity just settled = mark sync complete ──
+        // ── 6. Activity settled ──
         if (this.lastActivityAt > 0 && this.lastActivityAt > this.lastSyncComplete) {
             this.lastSyncComplete = now;
             this.pendingLocalChanges = false;
         }
 
-        // ── 7. Have we ever synced? ──
-        // Both seqs at 0 means no sync has happened yet.
-        // Only use seq comparison AFTER at least one sync.
+        // ── 7. Derive hasEverSynced from seqs/counters ──
         const lastPushSeq = rep.lastSyncPushSeq || 0;
         const maxPushSeq = rep.maxPushSeq || 0;
         const lastPullSeq = rep.lastSyncPullSeq || 0;
@@ -296,56 +307,52 @@ class LiveSyncIndicatorPlugin extends Plugin {
 
         const pushHasRun = lastPushSeq > 0;
         const pullHasRun = lastPullSeq > 0;
-        const anySeqHasRun = pushHasRun || pullHasRun;
 
-        // If seqs have progressed, we've synced before
-        if (anySeqHasRun) {
+        if (pushHasRun || pullHasRun || docSent > 0 || docArrived > 0) {
             this.hasEverSynced = true;
         }
 
-        // Also count docSent/docArrived > 0 as evidence of past sync
-        if (docSent > 0 || docArrived > 0) {
-            this.hasEverSynced = true;
-        }
-
-        // ── 8. Never synced at all ──
+        // ── 8. Never synced ──
         if (!this.hasEverSynced) {
-            // We're connected (syncStatus is PAUSED/CONNECTED)
-            // but haven't completed any sync yet.
-            // This is the startup state — remote data may exist.
             this.setState(STATES.PULL_PENDING);
             return;
         }
 
-        // ── 9. Local changes pending? ──
-        if (this.pendingLocalChanges && this.lastModifiedFile > this.lastSyncComplete) {
+        // ── 9. Recently completed — give seqs time to settle ──
+        // After COMPLETED, small seq gaps are normal batch lag.
+        // Don't report pending during the settle window.
+        const recentlyCompleted =
+            this.lastSyncStatusCompleted > 0 &&
+            now - this.lastSyncStatusCompleted < this.completedSettleMs;
+
+        // ── 10. Local file changes pending? ──
+        if (
+            this.pendingLocalChanges &&
+            this.lastModifiedFile > this.lastSyncComplete &&
+            !recentlyCompleted
+        ) {
             this.setState(STATES.PUSH_PENDING);
             return;
         }
 
-        // ── 10. Seq-based pending detection (only after sync has run) ──
-        if (pushHasRun && lastPushSeq < maxPushSeq) {
-            this.setState(STATES.PUSH_PENDING);
-            return;
+        // ── 11. Seq-based pending (only with significant gaps, after settling) ──
+        if (!recentlyCompleted) {
+            const pushGap = maxPushSeq - lastPushSeq;
+            const pullGap = maxPullSeq - lastPullSeq;
+
+            if (pushHasRun && pushGap > SEQ_GAP_TOLERANCE) {
+                this.setState(STATES.PUSH_PENDING);
+                return;
+            }
+
+            if (pullHasRun && pullGap > SEQ_GAP_TOLERANCE) {
+                this.setState(STATES.PULL_PENDING);
+                return;
+            }
         }
 
-        if (pullHasRun && lastPullSeq < maxPullSeq) {
-            this.setState(STATES.PULL_PENDING);
-            return;
-        }
-
-        // ── 11. Connected and clear ──
-        if (syncStatus === "CONNECTED" || syncStatus === "PAUSED") {
-            this.setState(STATES.OK);
-            return;
-        }
-
-        // ── 12. Fallback ──
-        if (this.hasEverSynced) {
-            this.setState(STATES.OK);
-        } else {
-            this.setState(STATES.PULL_PENDING);
-        }
+        // ── 12. All good ──
+        this.setState(STATES.OK);
     }
 }
 
