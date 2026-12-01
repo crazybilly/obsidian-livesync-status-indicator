@@ -8,20 +8,28 @@ This is an add-on for [Obsidian's Self-hosted LiveSync](https://community.obsidi
 
 Note that without installing Self-hosted LiveSync, this plugin does nothing.
 
+## Status Indicators
+
 The icon has 6 statuses:
 
-1. Currently synced = green check mark
-2. Local changes pending sync = amber clock
-3. Pending pull = amber sync arrows with an exclamation mark 
-4. Unable to connect to server = cloud with an "x"
-5. Sync errors = triangle error sign
-6. Sync currently in process = blue sync icon 
+| Icon | State | Meaning |
+|:----:|-------|---------|
+| <img src="docs/icons/ok.svg" width="24" height="24" alt="OK"> | **Synced** | All changes synchronized |
+| <img src="docs/icons/syncing.svg" width="24" height="24" alt="Syncing"> | **Syncing** | Currently synchronizing |
+| <img src="docs/icons/push-pending.svg" width="24" height="24" alt="Push Pending"> | **Push Pending** | Local changes waiting to sync |
+| <img src="docs/icons/pull-pending.svg" width="24" height="24" alt="Pull Pending"> | **Pull Pending** | Remote changes available |
+| <img src="docs/icons/unreachable.svg" width="24" height="24" alt="Unreachable"> | **Unreachable** | Cannot reach server |
+| <img src="docs/icons/error.svg" width="24" height="24" alt="Error"> | **Error** | Sync error |
+| <img src="docs/icons/unknown.svg" width="24" height="24" alt="Unknown"> | **Unknown** | Checking sync status |
 
+
+Not gonna lie, this was pretty much entirely vibe-coded.
 
 
 ## To Do
 - [ ] test on mobile standard
 - [ ] test on mobile eink
 - [ ] test Pending (new device? huge test vault?)
-- [ ] test error statuses
+- [x] test error statuses
+
 
