@@ -15,5 +15,13 @@ The icon has 6 statuses:
 3. Pending pull = amber sync arrows with an exclamation mark 
 4. Unable to connect to server = cloud with an "x"
 5. Sync errors = triangle error sign
-6. Sync currently in process = blue sync icon
+6. Sync currently in process = blue sync icon 
+
+
+
+## To Do
+- [ ] test on mobile standard
+- [ ] test on mobile eink
+- [ ] test Pending (new device? huge test vault?)
+- [ ] test error statuses
 
