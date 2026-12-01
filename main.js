@@ -20,15 +20,12 @@ class LiveSyncIndicatorPlugin extends Plugin {
 
     // Tracking
     hasEverSynced = false;
-    lastDocSent = 0;
-    lastDocArrived = 0;
     lastModifiedFile = 0;
     lastSyncComplete = 0;
     lastActivityAt = 0;
     pendingLocalChanges = false;
 
-    // We track counters changing over consecutive polls
-    // to detect active syncing
+    // Counter tracking across polls
     prevDocSent = -1;
     prevDocArrived = -1;
     activitySettleMs = 3000;
@@ -143,81 +140,58 @@ class LiveSyncIndicatorPlugin extends Plugin {
         this.evaluate();
     }
 
-    // ── Read error sets from LiveSync's unresolved error managers ──
     hasUnresolvedErrors() {
+        const errorSets = [];
+
         try {
-            // Remote service errors (502, connection failures, etc.)
-            const remoteErrors =
-                this.core._services._remote?._unresolvedErrors?._occurredErrors;
-            if (remoteErrors && remoteErrors.size > 0) {
-                return { hasErrors: true, errors: remoteErrors };
-            }
+            const s = this.core._services._remote?._unresolvedErrors?._occurredErrors;
+            if (s && s.size > 0) errorSets.push(s);
         } catch (e) { /* ignore */ }
 
         try {
-            // Replicator service errors
-            const repErrors =
-                this.core._services._replicator?._unresolvedErrorManager?._occurredErrors;
-            if (repErrors && repErrors.size > 0) {
-                return { hasErrors: true, errors: repErrors };
-            }
+            const s = this.core._services._replicator?._unresolvedErrorManager?._occurredErrors;
+            if (s && s.size > 0) errorSets.push(s);
         } catch (e) { /* ignore */ }
 
         try {
-            // Replication service errors
-            const replErrors =
-                this.core._services._replication?._unresolvedErrorManager?._occurredErrors;
-            if (replErrors && replErrors.size > 0) {
-                return { hasErrors: true, errors: replErrors };
-            }
+            const s = this.core._services._replication?._unresolvedErrorManager?._occurredErrors;
+            if (s && s.size > 0) errorSets.push(s);
         } catch (e) { /* ignore */ }
 
-        return { hasErrors: false, errors: null };
+        if (errorSets.length === 0) {
+            return { hasErrors: false, type: null };
+        }
+
+        // Combine all errors and classify
+        const allErrors = new Set();
+        for (const s of errorSets) {
+            for (const e of s) allErrors.add(e);
+        }
+
+        return {
+            hasErrors: true,
+            type: this.classifyErrors(allErrors),
+        };
     }
 
-    // ── Classify error messages as unreachable vs error ──
     classifyErrors(errorSet) {
         const unreachablePatterns = [
-            "failed to fetch",
-            "502", "503", "504",
-            "bad gateway",
-            "service unavailable",
-            "gateway timeout",
-            "econnrefused",
-            "enotfound",
-            "timed out",
-            "timeout",
-            "net::err",
-            "networkerror",
-            "network error",
-            "could not connect",
-            "connection refused",
-            "dns resolution",
-            "offline",
-            "unreachable",
+            "failed to fetch", "502", "503", "504",
+            "bad gateway", "service unavailable", "gateway timeout",
+            "econnrefused", "enotfound", "timed out", "timeout",
+            "net::err", "networkerror", "network error",
+            "could not connect", "connection refused",
+            "dns resolution", "offline", "unreachable",
         ];
 
-        let isUnreachable = false;
-        let isError = false;
-
         for (const errMsg of errorSet) {
-            const lower = (typeof errMsg === "string" ? errMsg : String(errMsg)).toLowerCase();
-
-            const matchesUnreachable = unreachablePatterns.some(
-                (pattern) => lower.includes(pattern)
-            );
-
-            if (matchesUnreachable) {
-                isUnreachable = true;
-            } else {
-                isError = true;
+            const lower = String(errMsg).toLowerCase();
+            if (unreachablePatterns.some((p) => lower.includes(p))) {
+                return "unreachable";
             }
         }
 
-        // Unreachable takes priority over generic error
-        if (isUnreachable) return "unreachable";
-        if (isError) return "error";
-        return null;
+        return "error";
     }
 
     evaluate() {
@@ -229,31 +203,27 @@ class LiveSyncIndicatorPlugin extends Plugin {
             return;
         }
 
-        // ── 1. Check network state ──
+        // ── 1. Network offline? ──
         try {
-            const online =
-                this.core._services.context.networkState?.value?.online;
+            const online = this.core._services.context.networkState?.value?.online;
             if (online === false) {
                 this.setState(STATES.UNREACHABLE);
                 return;
             }
         } catch (e) { /* ignore */ }
 
-        // ── 2. Check unresolved error sets ──
-        const { hasErrors, errors } = this.hasUnresolvedErrors();
+        // ── 2. Unresolved errors in LiveSync's error managers? ──
+        const { hasErrors, type: errorType } = this.hasUnresolvedErrors();
         if (hasErrors) {
-            const classification = this.classifyErrors(errors);
-            if (classification === "unreachable") {
+            if (errorType === "unreachable") {
                 this.setState(STATES.UNREACHABLE);
-                return;
-            }
-            if (classification === "error") {
+            } else {
                 this.setState(STATES.ERROR);
-                return;
             }
+            return;
         }
 
-        // ── 3. Check syncStatus ──
+        // ── 3. SyncStatus from replicator ──
         const syncStatus = rep.syncStatus;
 
         if (syncStatus === "ERRORED") {
@@ -261,8 +231,12 @@ class LiveSyncIndicatorPlugin extends Plugin {
             return;
         }
 
-        if (syncStatus === "NOT_CONNECTED" && this.hasEverSynced) {
-            this.setState(STATES.UNREACHABLE);
+        if (syncStatus === "NOT_CONNECTED") {
+            if (this.hasEverSynced) {
+                this.setState(STATES.UNREACHABLE);
+            } else {
+                this.setState(STATES.PULL_PENDING);
+            }
             return;
         }
 
@@ -270,10 +244,8 @@ class LiveSyncIndicatorPlugin extends Plugin {
         const docSent = rep.docSent || 0;
         const docArrived = rep.docArrived || 0;
 
-        const sentChanged =
-            this.prevDocSent >= 0 && docSent !== this.prevDocSent;
-        const arrivedChanged =
-            this.prevDocArrived >= 0 && docArrived !== this.prevDocArrived;
+        const sentChanged = this.prevDocSent >= 0 && docSent !== this.prevDocSent;
+        const arrivedChanged = this.prevDocArrived >= 0 && docArrived !== this.prevDocArrived;
 
         this.prevDocSent = docSent;
         this.prevDocArrived = docArrived;
@@ -287,7 +259,7 @@ class LiveSyncIndicatorPlugin extends Plugin {
             return;
         }
 
-        // ── 5. Check progress flags ──
+        // ── 5. Progress flags ──
         let pullChecking = false;
         let pushChecking = false;
         try {
@@ -303,59 +275,72 @@ class LiveSyncIndicatorPlugin extends Plugin {
         }
 
         // Recently active = still settling
-        if (
-            this.lastActivityAt > 0 &&
-            now - this.lastActivityAt < this.activitySettleMs
-        ) {
+        if (this.lastActivityAt > 0 && now - this.lastActivityAt < this.activitySettleMs) {
             this.setState(STATES.SYNCING);
             return;
         }
 
-        // ── 6. Activity just settled ──
-        if (
-            this.lastActivityAt > 0 &&
-            this.lastActivityAt > this.lastSyncComplete
-        ) {
+        // ── 6. Activity just settled = mark sync complete ──
+        if (this.lastActivityAt > 0 && this.lastActivityAt > this.lastSyncComplete) {
             this.lastSyncComplete = now;
             this.pendingLocalChanges = false;
         }
 
-        // ── 7. Local changes pending push? ──
-        if (
-            this.pendingLocalChanges &&
-            this.lastModifiedFile > this.lastSyncComplete
-        ) {
-            this.setState(STATES.PUSH_PENDING);
-            return;
-        }
-
-        // ── 8. Push seq behind? ──
+        // ── 7. Have we ever synced? ──
+        // Both seqs at 0 means no sync has happened yet.
+        // Only use seq comparison AFTER at least one sync.
         const lastPushSeq = rep.lastSyncPushSeq || 0;
         const maxPushSeq = rep.maxPushSeq || 0;
-        if (lastPushSeq < maxPushSeq) {
-            this.setState(STATES.PUSH_PENDING);
-            return;
-        }
-
-        // ── 9. Never synced pull? ──
         const lastPullSeq = rep.lastSyncPullSeq || 0;
         const maxPullSeq = rep.maxPullSeq || 0;
-        if (lastPullSeq === 0 && maxPullSeq > 0 && !this.hasEverSynced) {
+
+        const pushHasRun = lastPushSeq > 0;
+        const pullHasRun = lastPullSeq > 0;
+        const anySeqHasRun = pushHasRun || pullHasRun;
+
+        // If seqs have progressed, we've synced before
+        if (anySeqHasRun) {
+            this.hasEverSynced = true;
+        }
+
+        // Also count docSent/docArrived > 0 as evidence of past sync
+        if (docSent > 0 || docArrived > 0) {
+            this.hasEverSynced = true;
+        }
+
+        // ── 8. Never synced at all ──
+        if (!this.hasEverSynced) {
+            // We're connected (syncStatus is PAUSED/CONNECTED)
+            // but haven't completed any sync yet.
+            // This is the startup state — remote data may exist.
             this.setState(STATES.PULL_PENDING);
             return;
         }
 
-        // ── 10. Connected and clear ──
-        if (
-            syncStatus === "CONNECTED" ||
-            syncStatus === "PAUSED"
-        ) {
-            this.hasEverSynced = true;
+        // ── 9. Local changes pending? ──
+        if (this.pendingLocalChanges && this.lastModifiedFile > this.lastSyncComplete) {
+            this.setState(STATES.PUSH_PENDING);
+            return;
+        }
+
+        // ── 10. Seq-based pending detection (only after sync has run) ──
+        if (pushHasRun && lastPushSeq < maxPushSeq) {
+            this.setState(STATES.PUSH_PENDING);
+            return;
+        }
+
+        if (pullHasRun && lastPullSeq < maxPullSeq) {
+            this.setState(STATES.PULL_PENDING);
+            return;
+        }
+
+        // ── 11. Connected and clear ──
+        if (syncStatus === "CONNECTED" || syncStatus === "PAUSED") {
             this.setState(STATES.OK);
             return;
         }
 
-        // ── 11. Fallback ──
+        // ── 12. Fallback ──
         if (this.hasEverSynced) {
             this.setState(STATES.OK);
         } else {
