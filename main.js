@@ -1,6 +1,6 @@
 "use strict";
 
-const { Plugin } = require("obsidian");
+const { Plugin, PluginSettingTab, Setting } = require("obsidian");
 
 const STATES = {
     OK: "ok",
@@ -12,15 +12,19 @@ const STATES = {
     UNKNOWN: "unknown",
 };
 
-// Seq gaps smaller than this are considered "close enough"
-// LiveSync processes in batches, small gaps are normal
 const SEQ_GAP_TOLERANCE = 50;
+
+const DEFAULT_SETTINGS = {
+    coloredIcons: true,
+    hideLiveSyncUI: true,
+};
 
 class LiveSyncIndicatorPlugin extends Plugin {
     state = STATES.UNKNOWN;
     indicatorEl = null;
     pollInterval = null;
     core = null;
+    settings = {};
 
     // Tracking
     hasEverSynced = false;
@@ -29,18 +33,20 @@ class LiveSyncIndicatorPlugin extends Plugin {
     lastActivityAt = 0;
     pendingLocalChanges = false;
 
-    // Counter tracking across polls
     prevDocSent = -1;
     prevDocArrived = -1;
     activitySettleMs = 3000;
 
-    // After a sync completes, give seqs time to settle
     lastSyncStatusCompleted = 0;
     completedSettleMs = 5000;
 
     async onload() {
+        await this.loadSettings();
+        this.addSettingTab(new LiveSyncIndicatorSettingTab(this.app, this));
+
         this.app.workspace.onLayoutReady(() => {
             this.createIndicator();
+            this.applySettings();
             this.connectToLiveSync();
         });
     }
@@ -55,6 +61,45 @@ class LiveSyncIndicatorPlugin extends Plugin {
             this.indicatorEl = null;
         }
         document.body.removeAttribute("data-sync-state");
+        document.body.classList.remove(
+            "livesync-indicator-colored",
+            "livesync-indicator-mono",
+            "livesync-indicator-hide-ui",
+            "livesync-indicator-show-ui"
+        );
+    }
+
+    async loadSettings() {
+        this.settings = Object.assign(
+            {},
+            DEFAULT_SETTINGS,
+            await this.loadData()
+        );
+    }
+
+    async saveSettings() {
+        await this.saveData(this.settings);
+        this.applySettings();
+    }
+
+    applySettings() {
+        // Icon color mode
+        if (this.settings.coloredIcons) {
+            document.body.classList.add("livesync-indicator-colored");
+            document.body.classList.remove("livesync-indicator-mono");
+        } else {
+            document.body.classList.add("livesync-indicator-mono");
+            document.body.classList.remove("livesync-indicator-colored");
+        }
+
+        // Hide/show LiveSync UI
+        if (this.settings.hideLiveSyncUI) {
+            document.body.classList.add("livesync-indicator-hide-ui");
+            document.body.classList.remove("livesync-indicator-show-ui");
+        } else {
+            document.body.classList.add("livesync-indicator-show-ui");
+            document.body.classList.remove("livesync-indicator-hide-ui");
+        }
     }
 
     createIndicator() {
@@ -68,7 +113,8 @@ class LiveSyncIndicatorPlugin extends Plugin {
             const statusBar = document.querySelector(".status-bar");
             if (statusBar) {
                 const wrapper = document.createElement("div");
-                wrapper.className = "status-bar-item sync-indicator-wrapper";
+                wrapper.className =
+                    "status-bar-item sync-indicator-wrapper";
                 wrapper.style.display = "flex";
                 wrapper.style.alignItems = "center";
                 wrapper.style.padding = "0 4px";
@@ -105,7 +151,8 @@ class LiveSyncIndicatorPlugin extends Plugin {
     }
 
     connectToLiveSync() {
-        const ls = this.app.plugins?.plugins?.["obsidian-livesync"];
+        const ls =
+            this.app.plugins?.plugins?.["obsidian-livesync"];
         if (!ls || !ls._loaded || !ls.core) {
             setTimeout(() => this.connectToLiveSync(), 2000);
             return;
@@ -150,19 +197,31 @@ class LiveSyncIndicatorPlugin extends Plugin {
         const errorSets = [];
 
         try {
-            const s = this.core._services._remote?._unresolvedErrors?._occurredErrors;
+            const s =
+                this.core._services._remote?._unresolvedErrors
+                    ?._occurredErrors;
             if (s && s.size > 0) errorSets.push(s);
-        } catch (e) { /* ignore */ }
+        } catch (e) {
+            /* ignore */
+        }
 
         try {
-            const s = this.core._services._replicator?._unresolvedErrorManager?._occurredErrors;
+            const s =
+                this.core._services._replicator
+                    ?._unresolvedErrorManager?._occurredErrors;
             if (s && s.size > 0) errorSets.push(s);
-        } catch (e) { /* ignore */ }
+        } catch (e) {
+            /* ignore */
+        }
 
         try {
-            const s = this.core._services._replication?._unresolvedErrorManager?._occurredErrors;
+            const s =
+                this.core._services._replication
+                    ?._unresolvedErrorManager?._occurredErrors;
             if (s && s.size > 0) errorSets.push(s);
-        } catch (e) { /* ignore */ }
+        } catch (e) {
+            /* ignore */
+        }
 
         if (errorSets.length === 0) {
             return { hasErrors: false, type: null };
@@ -181,17 +240,34 @@ class LiveSyncIndicatorPlugin extends Plugin {
 
     classifyErrors(errorSet) {
         const unreachablePatterns = [
-            "failed to fetch", "502", "503", "504",
-            "bad gateway", "service unavailable", "gateway timeout",
-            "econnrefused", "enotfound", "timed out", "timeout",
-            "net::err", "networkerror", "network error",
-            "could not connect", "connection refused",
-            "dns resolution", "offline", "unreachable",
+            "failed to fetch",
+            "502",
+            "503",
+            "504",
+            "bad gateway",
+            "service unavailable",
+            "gateway timeout",
+            "econnrefused",
+            "enotfound",
+            "timed out",
+            "timeout",
+            "net::err",
+            "networkerror",
+            "network error",
+            "could not connect",
+            "connection refused",
+            "dns resolution",
+            "offline",
+            "unreachable",
         ];
 
         for (const errMsg of errorSet) {
             const lower = String(errMsg).toLowerCase();
-            if (unreachablePatterns.some((p) => lower.includes(p))) {
+            if (
+                unreachablePatterns.some((p) =>
+                    lower.includes(p)
+                )
+            ) {
                 return "unreachable";
             }
         }
@@ -210,15 +286,20 @@ class LiveSyncIndicatorPlugin extends Plugin {
 
         // ── 1. Network offline? ──
         try {
-            const online = this.core._services.context.networkState?.value?.online;
+            const online =
+                this.core._services.context.networkState?.value
+                    ?.online;
             if (online === false) {
                 this.setState(STATES.UNREACHABLE);
                 return;
             }
-        } catch (e) { /* ignore */ }
+        } catch (e) {
+            /* ignore */
+        }
 
         // ── 2. Unresolved errors? ──
-        const { hasErrors, type: errorType } = this.hasUnresolvedErrors();
+        const { hasErrors, type: errorType } =
+            this.hasUnresolvedErrors();
         if (hasErrors) {
             if (errorType === "unreachable") {
                 this.setState(STATES.UNREACHABLE);
@@ -245,7 +326,6 @@ class LiveSyncIndicatorPlugin extends Plugin {
             return;
         }
 
-        // Track when we see COMPLETED
         if (syncStatus === "COMPLETED") {
             this.lastSyncStatusCompleted = now;
             this.hasEverSynced = true;
@@ -253,12 +333,16 @@ class LiveSyncIndicatorPlugin extends Plugin {
             this.pendingLocalChanges = false;
         }
 
-        // ── 4. Detect active syncing via counter changes ──
+        // ── 4. Counter changes = active syncing ──
         const docSent = rep.docSent || 0;
         const docArrived = rep.docArrived || 0;
 
-        const sentChanged = this.prevDocSent >= 0 && docSent !== this.prevDocSent;
-        const arrivedChanged = this.prevDocArrived >= 0 && docArrived !== this.prevDocArrived;
+        const sentChanged =
+            this.prevDocSent >= 0 &&
+            docSent !== this.prevDocSent;
+        const arrivedChanged =
+            this.prevDocArrived >= 0 &&
+            docArrived !== this.prevDocArrived;
 
         this.prevDocSent = docSent;
         this.prevDocArrived = docArrived;
@@ -276,9 +360,13 @@ class LiveSyncIndicatorPlugin extends Plugin {
         let pullChecking = false;
         let pushChecking = false;
         try {
-            pullChecking = rep.couchDBProgress?.pull?.checking === true;
-            pushChecking = rep.couchDBProgress?.push?.checking === true;
-        } catch (e) { /* ignore */ }
+            pullChecking =
+                rep.couchDBProgress?.pull?.checking === true;
+            pushChecking =
+                rep.couchDBProgress?.push?.checking === true;
+        } catch (e) {
+            /* ignore */
+        }
 
         if (pullChecking || pushChecking) {
             this.hasEverSynced = true;
@@ -287,19 +375,24 @@ class LiveSyncIndicatorPlugin extends Plugin {
             return;
         }
 
-        // Recently active = still settling
-        if (this.lastActivityAt > 0 && now - this.lastActivityAt < this.activitySettleMs) {
+        if (
+            this.lastActivityAt > 0 &&
+            now - this.lastActivityAt < this.activitySettleMs
+        ) {
             this.setState(STATES.SYNCING);
             return;
         }
 
         // ── 6. Activity settled ──
-        if (this.lastActivityAt > 0 && this.lastActivityAt > this.lastSyncComplete) {
+        if (
+            this.lastActivityAt > 0 &&
+            this.lastActivityAt > this.lastSyncComplete
+        ) {
             this.lastSyncComplete = now;
             this.pendingLocalChanges = false;
         }
 
-        // ── 7. Derive hasEverSynced from seqs/counters ──
+        // ── 7. Derive hasEverSynced ──
         const lastPushSeq = rep.lastSyncPushSeq || 0;
         const maxPushSeq = rep.maxPushSeq || 0;
         const lastPullSeq = rep.lastSyncPullSeq || 0;
@@ -308,7 +401,12 @@ class LiveSyncIndicatorPlugin extends Plugin {
         const pushHasRun = lastPushSeq > 0;
         const pullHasRun = lastPullSeq > 0;
 
-        if (pushHasRun || pullHasRun || docSent > 0 || docArrived > 0) {
+        if (
+            pushHasRun ||
+            pullHasRun ||
+            docSent > 0 ||
+            docArrived > 0
+        ) {
             this.hasEverSynced = true;
         }
 
@@ -318,14 +416,13 @@ class LiveSyncIndicatorPlugin extends Plugin {
             return;
         }
 
-        // ── 9. Recently completed — give seqs time to settle ──
-        // After COMPLETED, small seq gaps are normal batch lag.
-        // Don't report pending during the settle window.
+        // ── 9. Recently completed settle window ──
         const recentlyCompleted =
             this.lastSyncStatusCompleted > 0 &&
-            now - this.lastSyncStatusCompleted < this.completedSettleMs;
+            now - this.lastSyncStatusCompleted <
+                this.completedSettleMs;
 
-        // ── 10. Local file changes pending? ──
+        // ── 10. Local changes pending ──
         if (
             this.pendingLocalChanges &&
             this.lastModifiedFile > this.lastSyncComplete &&
@@ -335,7 +432,7 @@ class LiveSyncIndicatorPlugin extends Plugin {
             return;
         }
 
-        // ── 11. Seq-based pending (only with significant gaps, after settling) ──
+        // ── 11. Seq-based pending (significant gaps only) ──
         if (!recentlyCompleted) {
             const pushGap = maxPushSeq - lastPushSeq;
             const pullGap = maxPullSeq - lastPullSeq;
@@ -353,6 +450,53 @@ class LiveSyncIndicatorPlugin extends Plugin {
 
         // ── 12. All good ──
         this.setState(STATES.OK);
+    }
+}
+
+class LiveSyncIndicatorSettingTab extends PluginSettingTab {
+    constructor(app, plugin) {
+        super(app, plugin);
+        this.plugin = plugin;
+    }
+
+    display() {
+        const { containerEl } = this;
+        containerEl.empty();
+
+        containerEl.createEl("h2", {
+            text: "LiveSync Status Indicator",
+        });
+
+        new Setting(containerEl)
+            .setName("Colored icons")
+            .setDesc(
+                "Use colored icons (green/blue/amber/red) for each state. " +
+                    "When off, icons match the status bar text color."
+            )
+            .addToggle((toggle) =>
+                toggle
+                    .setValue(this.plugin.settings.coloredIcons)
+                    .onChange(async (value) => {
+                        this.plugin.settings.coloredIcons = value;
+                        await this.plugin.saveSettings();
+                    })
+            );
+
+        new Setting(containerEl)
+            .setName("Hide LiveSync status UI")
+            .setDesc(
+                "Hide LiveSync's built-in status bar indicators and " +
+                    "floating overlay. When off, both this indicator and " +
+                    "LiveSync's own UI are shown."
+            )
+            .addToggle((toggle) =>
+                toggle
+                    .setValue(this.plugin.settings.hideLiveSyncUI)
+                    .onChange(async (value) => {
+                        this.plugin.settings.hideLiveSyncUI = value;
+                        await this.plugin.saveSettings();
+                    })
+            );
     }
 }
 
