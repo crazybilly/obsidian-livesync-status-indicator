@@ -4,7 +4,7 @@ A simplified status indicator for Obsidian's self-hosted livesync.
 
 ## Summary
 
-This is an add-on for [Obsidian's Self-hosted LiveSync](https://community.obsidian.md/plugins/obsidian-livesync) - it replaces the standard, very verbose, on-screen notifications with an icon in the status bar (or in the lower left hand corner on mobile). 
+This add-on for [Obsidian's Self-hosted LiveSync](https://community.obsidian.md/plugins/obsidian-livesync) replaces the standard, very verbose, on-screen notifications with an icon in the status bar (or in the lower left hand corner on mobile). 
 
 Note that without installing Self-hosted LiveSync, this plugin does nothing.
 
