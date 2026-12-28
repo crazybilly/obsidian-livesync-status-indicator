@@ -26,10 +26,3 @@ The icon has 6 statuses:
 Not gonna lie, this whole project was pretty much entirely vibe-coded.
 
 
-## To Do
-- [x] test on mobile standard
-- [x] test on mobile eink
-- [x] test error statuses
-- [ ] test Pending (new device? huge test vault?)
-
-
