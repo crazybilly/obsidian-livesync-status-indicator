@@ -1,9 +1,9 @@
 {
   "id": "livesync-indicator",
   "name": "LiveSync Status Indicator",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "minAppVersion": "1.0.0",
-  "description": "Minimal sync status indicator for Self Hosted LiveSync",
+  "description": "Provides a minimal sync status indicator for Self-Hosted LiveSync.",
   "author": "Jake Tolbert",
   "isDesktopOnly": false
 }
